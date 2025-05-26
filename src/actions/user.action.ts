@@ -4,25 +4,38 @@ import prisma from "@/lib/prisma";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 
+// ====================================================================
+// KODE YANG DIPERBAIKI ADA DI FUNGSI INI
+// ====================================================================
 export async function syncUser() {
   try {
     const { userId } = await auth();
     const user = await currentUser();
 
-    if (!userId || !user) return;
+    if (!userId || !user) {
+      // Keluar lebih awal jika tidak ada data user
+      return null;
+    }
 
-    const existingUser = await prisma.user.findUnique({
+    // Menggunakan SATU perintah `upsert` untuk mencari ATAU membuat user.
+    // Ini lebih aman dan efisien.
+    const dbUser = await prisma.user.upsert({
       where: {
+        // Kondisi untuk mencari user
         clerkId: userId,
       },
-    });
-
-    if (existingUser) return existingUser;
-
-    const dbUser = await prisma.user.create({
-      data: {
+      update: {
+        // Data ini akan di-update jika user SUDAH ADA
+        name: `${user.firstName || ""} ${user.lastName || ""}`.trim(),
+        username:
+          user.username ?? user.emailAddresses[0].emailAddress.split("@")[0],
+        email: user.emailAddresses[0].emailAddress,
+        image: user.imageUrl,
+      },
+      create: {
+        // Data ini akan digunakan untuk membuat user jika BELUM ADA
         clerkId: userId,
-        name: `${user.firstName || ""} ${user.lastName || ""}`,
+        name: `${user.firstName || ""} ${user.lastName || ""}`.trim(),
         username:
           user.username ?? user.emailAddresses[0].emailAddress.split("@")[0],
         email: user.emailAddresses[0].emailAddress,
@@ -32,9 +45,15 @@ export async function syncUser() {
 
     return dbUser;
   } catch (error) {
-    console.log("Error in syncUser", error);
+    console.error("Error in syncUser:", error);
+    // Mengembalikan null jika terjadi error
+    return null;
   }
 }
+
+// ====================================================================
+// TIDAK ADA PERUBAHAN PADA FUNGSI-FUNGSI DI BAWAH INI
+// ====================================================================
 
 export async function getUserByClerkId(clerkId: string) {
   return prisma.user.findUnique({
@@ -70,7 +89,6 @@ export async function getRandomUsers() {
 
     if (!userId) return [];
 
-    // get 3 random users exclude ourselves & users that we already follow
     const randomUsers = await prisma.user.findMany({
       where: {
         AND: [
@@ -125,7 +143,6 @@ export async function toggleFollow(targetUserId: string) {
     });
 
     if (existingFollow) {
-      // unfollow
       await prisma.follows.delete({
         where: {
           followerId_followingId: {
@@ -135,7 +152,6 @@ export async function toggleFollow(targetUserId: string) {
         },
       });
     } else {
-      // follow
       await prisma.$transaction([
         prisma.follows.create({
           data: {
@@ -147,8 +163,8 @@ export async function toggleFollow(targetUserId: string) {
         prisma.notification.create({
           data: {
             type: "FOLLOW",
-            userId: targetUserId, // user being followed
-            creatorId: userId, // user following
+            userId: targetUserId,
+            creatorId: userId,
           },
         }),
       ]);
